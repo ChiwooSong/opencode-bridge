@@ -28,6 +28,8 @@ def main():
     parser.add_argument("--project", default=os.getcwd(), help="Absolute Windows or WSL path")
     parser.add_argument("--bin", help="Absolute WSL OpenCode executable")
     parser.add_argument("--server", help="Loopback URL of the target WSL server")
+    parser.add_argument("--cli-only", action="store_true", help="Use an existing session through run --server without management API calls")
+    parser.add_argument("--tui-confirmed", action="store_true", help="Target server, project, session and idle state were checked in the TUI for this submission")
     parser.add_argument("--session")
     parser.add_argument("--phase", choices=["plan", "build"])
     parser.add_argument("--model")
@@ -35,6 +37,12 @@ def main():
     parser.add_argument("--bridge-id", help="Pending receipt inspected before recovery")
     parser.add_argument("--task-file", type=Path, help="UTF-8 Windows file containing the assignment")
     args = parser.parse_args()
+    if args.cli_only and not args.server:
+        parser.error("--cli-only requires --server")
+    if args.cli_only and args.operation not in {"setup", "status", "send"}:
+        parser.error("CLI-only supports setup, status and send. Inspect sessions and history in the target TUI.")
+    if args.cli_only and args.operation == "send" and not args.tui_confirmed:
+        parser.error("Check the target project, session ID and idle state in the TUI, then pass --tui-confirmed")
     if args.operation in ("status", "history", "send", "reconcile") and not args.session:
         parser.error("--session is required")
     if args.operation == "send" and not (args.task_file and args.phase):

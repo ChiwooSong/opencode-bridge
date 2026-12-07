@@ -7,15 +7,20 @@ Windows의 Claude Code가 WSL에서 실행되는 OpenCode에 개발 작업을 �
 Windows에 Node.js 20 이상, Python 3.8 이상, Claude Code CLI, WSL이 필요합니다. 대상 WSL 사용자 환경에는 Python 3.8 이상과 OpenCode가 필요합니다. Windows PowerShell에서 대상 프로젝트 폴더로 이동한 뒤 실행합니다.
 
 ```powershell
-npx --yes @woody_s/opencode-bridge setup
-npx --yes @woody_s/opencode-bridge install
+npx --yes @woody_s/opencode-bridge@latest install
 ```
 
 `setup`은 사용자와 프로젝트 경로, OpenCode 버전, 세션·상태 API를 확인합니다. 배포판 또는 바이너리를 직접 지정하려면 예를 들어 `setup --distro Ubuntu --bin /usr/local/bin/opencode`를 사용합니다. 출력이 `connected`이면 브리지 연결이 확인된 상태입니다. 모델 사용 가능 여부는 첫 작업 응답으로 확인합니다.
 
-`install`은 현재 사용자의 Claude Code 설정 경로 아래 `skills/opencode-bridge`에 스킬을 등록합니다. 기본 설정 경로는 `~/.claude`이며 `CLAUDE_CONFIG_DIR`을 지원합니다. 같은 내용이면 다시 실행해도 안전합니다. 기존 설치본의 내용이 다르면 파일 경로를 표시하고 중단합니다.
+`install`은 현재 사용자의 Claude Code 설정 경로 아래 `skills/opencode-bridge`에 스킬을 등록합니다. 기본 설정 경로는 `~/.claude`이며 `CLAUDE_CONFIG_DIR`을 지원합니다. 같은 명령으로 공식 0.1.0 설치본을 업그레이드할 수 있습니다. 직접 수정한 파일이 있으면 해당 경로를 표시하고 중단합니다.
 
 ## Claude Code에서 사용하기
+
+```powershell
+npx --yes @woody_s/opencode-bridge@latest setup --cli-only --server http://127.0.0.1:4096
+```
+
+관리 API 접근이 제한되고 기존 세션으로 `opencode run --server URL -s ID`가 가능한 환경에서는 설치한 스킬에 “CLI 전용 모드로 이 서버와 세션을 사용해 줘”라고 요청하세요. 연결 진단은 `setup --cli-only --server http://127.0.0.1:4096`처럼 실행합니다. 포트는 실제 TUI의 값으로 바꿉니다. 세션 상태는 TUI에서 확인하고, 브리지는 CLI의 JSON 응답으로 계획과 구현 결과를 연결합니다.
 
 ```text
 /opencode-bridge 현재 프로젝트에서 이어갈 수 있는 OpenCode 세션을 조회해 줘.

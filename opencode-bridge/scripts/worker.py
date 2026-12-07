@@ -74,9 +74,13 @@ class Connection:
         self.bin = executable(request["bin"])
         self.version = command([self.bin, "--version"])
         help_text = command([self.bin, "run", "--help"])
-        self.modern = "--server" in help_text and re.search(r"\bv?2\.\d+\.", self.version) is not None
+        cli_only = request.get("cli_only", False)
+        self.session_flag = "-s" if cli_only and re.search(r"(?<!\S)-s\b", help_text) else "--session"
+        self.modern = "--server" in help_text and (cli_only or re.search(r"\bv?2\.\d+\.", self.version) is not None)
         legacy = "--attach" in help_text and re.search(r"\bv?1\.\d+\.", self.version)
-        require((self.modern or legacy) and all(x in help_text for x in ("--format", "--session", "--agent")),
+        if cli_only:
+            require(self.modern and request.get("server"), "CLI-only requires run --server and an explicit loopback URL")
+        require((self.modern or legacy) and all(x in help_text for x in ("--format", self.session_flag, "--agent")),
                 f"Unsupported run capabilities in {self.version}")
         self.server = validate_server(request["server"]) if request["server"] else None
         self.target = ["--server" if self.modern else "--attach", self.server] if self.server else []
@@ -108,7 +112,7 @@ class Connection:
 
     def run(self, sid, phase, model, task):
         if self.modern:
-            args = [self.bin, "run", *self.target, "--session", sid, "--agent", phase, "--format", "json"]
+            args = [self.bin, "run", *self.target, self.session_flag, sid, "--agent", phase, "--format", "json"]
             if model:
                 args.extend(["--model", model])
             # Pass the packet literally, even if it contains quotes, shell syntax or newlines.
@@ -210,6 +214,22 @@ def read_marker(path):
     return path.read_text(encoding="ascii").strip() if path.exists() else None
 
 
+def plan_marker(req, conn, message):
+    if req.get("cli_only"):
+        return json.dumps([conn.server, conn.project, message])
+    return message
+
+
+def latest_plan(req, conn, sid):
+    marker = read_marker(receipt_root() / (sid + ".plan"))
+    if marker and marker.startswith("["):
+        server, project, message = json.loads(marker)
+        if req.get("cli_only") and (server, project) == (conn.server, conn.project):
+            return message
+        return None
+    return None if req.get("cli_only") else marker
+
+
 def dispatch(conn, req, sid):
     root = receipt_root()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -217,7 +237,11 @@ def dispatch(conn, req, sid):
     plan = root / (sid + ".plan")
     with (root / (sid + ".lock")).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(conn.state(sid) == "idle", "Session is active; submission blocked")
+        if req.get("cli_only"):
+            require(req["operation"] == "send" and req.get("tui_confirmed"),
+                    "Confirm the session, project and idle state in the target TUI before sending")
+        else:
+            require(conn.state(sid) == "idle", "Session is active; submission blocked")
         if req["operation"] == "reconcile":
             key = req["bridge_id"]
             require(key and read_marker(pending) == key, "Pending receipt does not match")
@@ -228,7 +252,7 @@ def dispatch(conn, req, sid):
             return
         require(not pending.exists(), "Previous delivery is unresolved. Inspect status and history.")
         if req["phase"] == "build":
-            require(req.get("approved_plan") and read_marker(plan) == req["approved_plan"],
+            require(req.get("approved_plan") and latest_plan(req, conn, sid) == req["approved_plan"],
                     "Build requires the latest bridge plan message ID from this session")
         key = hashlib.sha256((sid + "\0" + req["phase"] + "\0" + req["task"]).encode()).hexdigest()[:20]
         receipt = root / (sid + "-" + key)
@@ -243,7 +267,7 @@ def dispatch(conn, req, sid):
         with receipt.open("a", encoding="ascii") as log:
             log.write("returned\n")
         if req["phase"] == "plan":
-            plan.write_text(answer["message"], encoding="ascii")
+            plan.write_text(plan_marker(req, conn, answer["message"]), encoding="ascii")
         pending.unlink()
         emit(state="awaiting_claude_review", session=sid, bridge_id=key, **answer)
 
@@ -257,6 +281,18 @@ def main():
     sid = req.get("session")
     if sid is not None:
         require(re.fullmatch(r"ses_[A-Za-z0-9_-]+", sid), "Invalid session ID")
+    if req.get("cli_only"):
+        if op == "setup":
+            emit(state="cli_available", binary=conn.bin, version=conn.version, server=conn.server,
+                 server_auth="untested", model_access="untested", remote_activity="unknown")
+        elif op == "status":
+            emit(session=sid, state="unknown", source="local_receipts", pending=read_marker(receipt_root() / (sid + ".pending")),
+                 latest_plan=latest_plan(req, conn, sid))
+        elif op == "send":
+            dispatch(conn, req, sid)
+        else:
+            raise ValueError("Inspect the session in the TUI; this operation requires the management API")
+        return
     if op == "setup":
         emit(binary=conn.bin, version=conn.version, transport="shared-service" if conn.modern and not conn.server else conn.server or "CLI")
         rows = conn.sessions()
@@ -275,7 +311,7 @@ def main():
         emit(state="created", session=sid, project=conn.project)
     elif op == "status":
         emit(session=sid, state=conn.state(sid), pending=read_marker(receipt_root() / (sid + ".pending")),
-             latest_plan=read_marker(receipt_root() / (sid + ".plan")))
+             latest_plan=latest_plan(req, conn, sid))
     elif op == "history":
         emit(session=sid, messages=conn.history(sid))
     elif op in {"send", "reconcile"}:

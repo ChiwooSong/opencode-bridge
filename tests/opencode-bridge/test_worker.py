@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -76,6 +77,51 @@ class SupervisionTest(unittest.TestCase):
     def test_fallback_directory_rejected_before_cli_lookup(self):
         with tempfile.TemporaryDirectory() as other, self.assertRaisesRegex(ValueError, "requested project"):
             worker.Connection({"project": other})
+
+    def test_cli_only_runs_against_explicit_server_without_management_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp)
+            cli = project / "opencode"
+            cli.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args == ['--version']:
+    print('custom build')
+elif args == ['run', '--help']:
+    print('--server URL -s ID --agent NAME --format json')
+elif args[:2] == ['run', '--server']:
+    with Path('calls').open('a') as log:
+        print(json.dumps(args), file=log)
+    for kind, extra in [('step_start', {}), ('text', {'text':'done'}), ('step_finish', {'reason':'stop'})]:
+        print(json.dumps({'sessionID':'ses_fixture','type':kind,'part':{'messageID':'msg_verified',**extra}}))
+else:
+    raise SystemExit('unexpected management call')
+""", encoding="utf-8")
+            cli.chmod(0o700)
+            def invoke(op, **changes):
+                request = {**self.req, "operation": op, "cli_only": True, "bin": str(cli),
+                           "server": "http://127.0.0.1:4567", "session": self.sid,
+                           "project": tmp, **changes}
+                proc = subprocess.run([sys.executable, "-I", worker.__file__], cwd=tmp,
+                                      input=json.dumps(request), text=True, capture_output=True)
+                return json.loads(proc.stdout.splitlines()[-1])
+            self.assertEqual(invoke("setup")["state"], "cli_available")
+            self.assertEqual(invoke("status")["state"], "unknown")
+            self.assertEqual(invoke("send")["state"], "blocked")
+            task = """review "a b" $(literal)
+second line"""
+            plan = invoke("send", task=task, tui_confirmed=True)
+            self.assertEqual(plan["message"], "msg_verified")
+            build = dict(phase="build", task="apply", approved_plan=plan["message"], tui_confirmed=True)
+            self.assertEqual(invoke("send", server="http://127.0.0.1:9876", **build)["state"], "blocked")
+            self.assertEqual(invoke("send", **build)["state"], "awaiting_claude_review")
+            self.assertEqual(invoke("send", **build)["state"], "blocked")
+            calls = [json.loads(line) for line in (project / "calls").read_text().splitlines()]
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][:-1], ["run", "--server", "http://127.0.0.1:4567", "-s",
+                                             self.sid, "--agent", "plan", "--format", "json", "--"])
+            self.assertEqual(calls[0][-1], "[bridge " + plan["bridge_id"] + "]\n" + task)
 
 
 if __name__ == "__main__":
