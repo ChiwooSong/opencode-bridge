@@ -1,0 +1,35 @@
+{
+  "name": "@woody_s/opencode-bridge",
+  "version": "0.1.0",
+  "description": "Install the Claude Code skill for supervised OpenCode sessions in WSL.",
+  "license": "MIT",
+  "author": "Chiwoo Song",
+  "type": "module",
+  "bin": {
+    "opencode-bridge": "bin/opencode-bridge.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ChiwooSong/opencode-bridge.git"
+  },
+  "homepage": "https://github.com/ChiwooSong/opencode-bridge#readme",
+  "bugs": "https://github.com/ChiwooSong/opencode-bridge/issues",
+  "keywords": ["claude-code", "opencode", "agent-skills", "wsl"],
+  "files": [
+    "bin/opencode-bridge.js",
+    "opencode-bridge/SKILL.md",
+    "opencode-bridge/scripts/bridge.py",
+    "opencode-bridge/scripts/worker.py"
+  ],
+  "scripts": {
+    "test": "node --test tests/installer.test.js"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/",
+    "tag": "latest"
+  }
+}
